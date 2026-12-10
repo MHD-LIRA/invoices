@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invoice Packet Builder</title>
+<meta name="claude:search" content="A form for compiling separate project invoices into one PDF packet. The user types each invoice's amount, vendor and invoice number, attaches the matching PDF or image, and the page builds a cover sheet with category subtotals and a total, then merges every invoice behind it with page-number stamps. Plain, form-style layout; similar to a cost report or reimbursement packet builder.">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2430;--mute:#5d6878;--line:#d9dee6;--accent:#1f5fa8;--accent-ink:#fff;--ok:#1d7a46;--warn:#b25b00;--bad:#b3261e;--soft:#eef3fa}
+@media (prefers-color-scheme:dark){:root{--bg:#14171c;--card:#1d2128;--ink:#e6e9ee;--mute:#9aa4b2;--line:#323844;--accent:#6aa4e8;--accent-ink:#0d1520;--ok:#5cc58a;--warn:#f0a24a;--bad:#f2867e;--soft:#1f2a38}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:980px;margin:0 auto;padding:24px 16px 80px}h1{font-size:24px;margin:0 0 4px}h2{font-size:17px;margin:0 0 12px}.mute{color:var(--mute)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px;margin-top:16px}
+label{display:block;font-size:13px;font-weight:600;margin-bottom:4px}input[type=text],input[type=date],input[type=number]{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);font:inherit}
+input:focus{outline:2px solid var(--accent);outline-offset:1px}button{font:inherit;cursor:pointer;border-radius:6px;padding:8px 14px;border:1px solid var(--line);background:var(--card);color:var(--ink)}button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}button:disabled{opacity:.5;cursor:not-allowed}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<style>
+.intro ol{margin:8px 0 0;padding-left:20px}.intro li{margin:2px 0}
+</style>
+<header class="intro">
+  <h1>Invoice Packet Builder</h1>
+  <p class="mute" style="margin:0">Compile all project invoices into one PDF with a cover sheet for the Final Cost Report.</p>
+  <ol class="mute">
+    <li>Fill in the project info.</li>
+    <li>Attach each invoice in the matching section and type its amount exactly as it appears on the invoice.</li>
+    <li>Check the totals, then click <b>Build packet PDF</b>. Upload that one file as the Final Cost Report attachment.</li>
+  </ol>
+</header>
+
+<style>
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+</style>
+<section class="card">
+  <h2>Project info</h2>
+  <div class="grid">
+    <div><label for="f-address">Property address *</label><input type="text" id="f-address" data-info="address" placeholder="e.g. 3278 N 41st St"></div>
+    <div><label for="f-eh">EH referral (QuickBase) #</label><input type="text" id="f-eh" data-info="eh"></div>
+    <div><label for="f-arpa">ARPA #</label><input type="text" id="f-arpa" data-info="arpa" placeholder="e.g. ARPA089"></div>
+  </div>
+</section>
+
+<style>
+.cat{margin-top:16px}.cat-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}.cat-head h2{margin:0}.subtotal{font-weight:700;font-variant-numeric:tabular-nums}
+.inv{border:1px solid var(--line);border-radius:8px;padding:12px;margin-top:12px;background:var(--bg)}
+.inv-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:13px;font-weight:700;color:var(--mute)}
+.inv-grid{display:grid;grid-template-columns:1fr 1.4fr 1fr 1fr;gap:10px}@media(max-width:700px){.inv-grid{grid-template-columns:1fr 1fr}}
+.drop{margin-top:10px;border:1.5px dashed var(--line);border-radius:8px;padding:10px 12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--card)}
+.drop.over{border-color:var(--accent);background:var(--soft)}.drop.has{border-style:solid;border-color:var(--ok)}.drop .fname{flex:1;min-width:160px;font-size:14px;word-break:break-all}
+.link{background:none;border:none;color:var(--accent);padding:4px 6px;text-decoration:underline}.remove{color:var(--bad)}
+.err{color:var(--bad);font-size:13px;margin-top:6px}
+</style>
+<div id="cats"></div>
+
+<style>
+.summary table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}.summary td{padding:7px 4px;border-bottom:1px solid var(--line)}.summary td:last-child{text-align:right}
+.summary tr.total td{font-weight:700;border-bottom:none;border-top:2px solid var(--ink);font-size:16px}
+.checks{margin:14px 0 0;padding:0;list-style:none}.checks li{padding:3px 0;font-size:14px}.checks .bad{color:var(--bad)}.checks .ok{color:var(--ok)}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;align-items:center}.status{font-size:14px}
+.attest{display:flex;gap:8px;align-items:flex-start;margin-top:14px;font-size:14px}.attest input{margin-top:3px}
+</style>
+<section class="card summary">
+  <h2>Totals (should match Section 8 in Accela)</h2>
+  <table id="sum"></table>
+  <ul class="checks" id="checks"></ul>
+  <div class="actions">
+    <button class="primary" id="build">Build packet PDF</button>
+    <button id="csv">Download summary (CSV)</button>
+    <button id="clear" class="link remove">Start over</button>
+    <span class="status" id="status" role="status"></span>
+  </div>
+  <p class="mute" style="font-size:13px;margin:12px 0 0">Files stay on your computer; nothing is uploaded. Typed values are saved in this browser in case you close the page, but you'll need to re-attach the files.</p>
+</section>
+
+<style>
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;padding:16px;z-index:10}.modal.show{display:flex}
+.modal .box{background:var(--card);border-radius:10px;padding:20px;max-width:420px;width:100%;border:1px solid var(--line)}.modal .row{display:flex;gap:10px;justify-content:flex-end;margin-top:16px}
+</style>
+<div class="modal" id="modal"><div class="box"><p id="modal-msg" style="margin:0"></p><div class="row"><button id="modal-no">Cancel</button><button class="primary" id="modal-yes">Yes, clear it</button></div></div></div>
+
+</div>
+
+<script>
+const CATS = [
+  {key:"sow",   label:"SoW / Contractor Estimate", field:"SoW/Contractor Estimate Amount", hint:"Contractor's invoice for the scope of work."},
+  {key:"co",    label:"Change Orders",             field:"Change Order Amount",            hint:"One invoice per change order."},
+  {key:"reloc", label:"Relocation Costs",          field:"Relocation Costs",               hint:"Hotel, per diem, storage, moving, etc."},
+  {key:"insp",  label:"Inspection Costs",          field:"Inspection Costs",               hint:"Risk assessment, clearance, lab fees, etc."}
+];
+const STORE = "heh-invoice-packet-v1";
+let uid = 0;
+const state = {info:{}, items:[]};
+const files = {}; // id -> {file, pages, kind, error}
+
+const $ = s => document.querySelector(s);
+const fmt = n => "$" + (Number(n)||0).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+const toCents = v => { const n = parseFloat(String(v).replace(/[$,\s]/g,"")); return isFinite(n) ? Math.round(n*100) : 0; };
+const money = c => fmt(c/100);
+function newItem(cat){ return {id:"i"+(++uid), cat, vendor:"", inv:"", date:"", amount:""}; }
+
+function load(){
+  try{
+    const s = JSON.parse(localStorage.getItem(STORE)||"null");
+    if(s && Array.isArray(s.items)){ state.info = s.info||{}; state.items = s.items; uid = s.items.reduce((m,i)=>Math.max(m, parseInt(i.id.slice(1))||0),0); }
+  }catch(e){}
+  CATS.forEach(c=>{ if(!state.items.some(i=>i.cat===c.key)) state.items.push(newItem(c.key)); });
+}
+function save(){ try{ localStorage.setItem(STORE, JSON.stringify(state)); }catch(e){} }
+
+function el(tag, attrs={}, ...kids){
+  const e = document.createElement(tag);
+  for(const [k,v] of Object.entries(attrs)){ if(k==="class") e.className=v; else if(k.startsWith("on")) e.addEventListener(k.slice(2),v); else e.setAttribute(k,v); }
+  kids.flat().forEach(k=>{ if(k!=null) e.append(k.nodeType?k:document.createTextNode(k)); });
+  return e;
+}
+
+function field(item, key, labelText, type="text", ph=""){
+  const id = item.id+"-"+key;
+  const inp = el("input",{type, id, placeholder:ph});
+  if(type==="number"){ inp.step="0.01"; inp.min="0"; inp.inputMode="decimal"; }
+  inp.value = item[key]||"";
+  inp.addEventListener("input",()=>{ item[key]=inp.value; save(); refresh(); });
+  return el("div",{}, el("label",{for:id}, labelText), inp);
+}
+
+async function attach(item, file){
+  const rec = {file, pages:0, kind:"", error:""};
+  files[item.id] = rec;
+  const name = file.name.toLowerCase();
+  try{
+    if(file.type==="application/pdf" || name.endsWith(".pdf")){
+      rec.kind="pdf";
+      const doc = await PDFLib.PDFDocument.load(await file.arrayBuffer(), {ignoreEncryption:true});
+      rec.pages = doc.getPageCount();
+    } else if(/\.(jpe?g|png)$/.test(name) || /image\/(jpeg|png)/.test(file.type)){
+      rec.kind = /png/.test(file.type)||name.endsWith(".png") ? "png" : "jpg"; rec.pages = 1;
+    } else { rec.error = "Use a PDF, JPG or PNG file."; }
+  }catch(e){ rec.error = "This PDF couldn't be read. Try re-saving or re-scanning it as a PDF."; }
+  render();
+}
+
+function invCard(item, n){
+  const rec = files[item.id];
+  const fileInput = el("input",{type:"file", accept:".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png", style:"display:none"});
+  fileInput.addEventListener("change",()=>{ if(fileInput.files[0]) attach(item, fileInput.files[0]); });
+  const drop = el("div",{class:"drop"+(rec&&!rec.error?" has":"")},
+    rec && !rec.error
+      ? [el("span",{class:"fname"}, "📄 "+rec.file.name+"  ·  "+rec.pages+" page"+(rec.pages===1?"":"s")), el("button",{class:"link",type:"button",onclick:()=>fileInput.click()},"Replace"), el("button",{class:"link remove",type:"button",onclick:()=>{delete files[item.id]; render();}},"Remove file")]
+      : [el("span",{class:"fname mute"}, "Drop the invoice here (PDF, JPG or PNG)"), el("button",{type:"button",onclick:()=>fileInput.click()},"Choose file")],
+    fileInput);
+  drop.addEventListener("dragover",e=>{e.preventDefault(); drop.classList.add("over");});
+  drop.addEventListener("dragleave",()=>drop.classList.remove("over"));
+  drop.addEventListener("drop",e=>{e.preventDefault(); drop.classList.remove("over"); const f=e.dataTransfer.files[0]; if(f) attach(item,f);});
+  const siblings = state.items.filter(i=>i.cat===item.cat).length;
+  return el("div",{class:"inv"},
+    el("div",{class:"inv-top"}, el("span",{}, "Invoice "+n),
+      siblings>1 ? el("button",{class:"link remove",type:"button",onclick:()=>{ state.items=state.items.filter(i=>i!==item); delete files[item.id]; save(); render(); }},"Remove invoice") : null),
+    el("div",{class:"inv-grid"},
+      field(item,"amount","Amount ($) *","number","0.00"),
+      field(item,"vendor","Vendor / payee (optional)"),
+      field(item,"inv","Invoice # (optional)"),
+      field(item,"date","Invoice date (optional)","date")),
+    drop,
+    rec && rec.error ? el("div",{class:"err"}, rec.error) : null);
+}
+
+function render(){
+  const box = $("#cats"); box.textContent="";
+  CATS.forEach(c=>{
+    const items = state.items.filter(i=>i.cat===c.key);
+    const sub = el("span",{class:"subtotal", id:"sub-"+c.key});
+    box.append(el("section",{class:"card cat"},
+      el("div",{class:"cat-head"}, el("h2",{}, c.label), sub),
+      el("p",{class:"mute",style:"margin:4px 0 0;font-size:14px"}, c.hint+" Leave blank if none."),
+      items.map((it,i)=>invCard(it,i+1)),
+      el("button",{type:"button",style:"margin-top:12px",onclick:()=>{ const idx=state.items.lastIndexOf(items[items.length-1]); state.items.splice(idx+1,0,newItem(c.key)); save(); render(); }},"+ Add another "+c.label.replace(/s$/,"").toLowerCase()+" invoice")));
+  });
+  refresh();
+}
+
+function used(){ return state.items.filter(i => toCents(i.amount)>0 || files[i.id] || i.vendor || i.inv); }
+
+function problems(){
+  const p = [];
+  if(!(state.info.address||"").trim()) p.push("Enter the property address.");
+  const u = used();
+  if(!u.length) p.push("Add at least one invoice.");
+  CATS.forEach(c=>{
+    state.items.filter(i=>i.cat===c.key).forEach((it,idx)=>{
+      if(!u.includes(it)) return;
+      const tag = c.label+" – invoice "+(idx+1);
+      const rec = files[it.id];
+      if(!rec) p.push(tag+": attach the invoice file.");
+      else if(rec.error) p.push(tag+": "+rec.error);
+      if(!(toCents(it.amount)>0)) p.push(tag+": enter the amount.");
+    });
+  });
+  return p;
+}
+
+function totals(){
+  const t = {}; let all=0;
+  CATS.forEach(c=>{ t[c.key] = state.items.filter(i=>i.cat===c.key).reduce((s,i)=>s+toCents(i.amount),0); all+=t[c.key]; });
+  t.all = all; return t;
+}
+
+function refresh(){
+  const t = totals();
+  CATS.forEach(c=>{ const s=$("#sub-"+c.key); if(s) s.textContent = "Subtotal "+money(t[c.key]); });
+  const sum = $("#sum"); sum.textContent="";
+  CATS.forEach(c=>sum.append(el("tr",{}, el("td",{}, c.field), el("td",{}, money(t[c.key])))));
+  sum.append(el("tr",{class:"total"}, el("td",{}, "Total Project Amount"), el("td",{}, money(t.all))));
+  const p = problems(); const ul = $("#checks"); ul.textContent="";
+  if(p.length) p.forEach(x=>ul.append(el("li",{class:"bad"}, "⚠ "+x)));
+  else ul.append(el("li",{class:"ok"}, "✓ Every invoice has a file and an amount."));
+  $("#build").disabled = !!p.length;
+}
+
+/* ---------- PDF building ---------- */
+const LETTER = [612, 792];
+function clip(text, font, size, maxW){
+  text = String(text||""); if(font.widthOfTextAtSize(text,size)<=maxW) return text;
+  while(text.length && font.widthOfTextAtSize(text+"…",size)>maxW) text=text.slice(0,-1);
+  return text+"…";
+}
+const safe = s => String(s||"").replace(/[^\x20-\x7E]/g, ch => ({"–":"-","—":"-","’":"'","‘":"'","“":'"',"”":'"',"…":"..."}[ch]||""));
+function fmtDate(d){ if(!d) return ""; const [y,m,dd]=d.split("-"); return m+"/"+dd+"/"+y; }
+
+async function buildPdf(){
+  const {PDFDocument, StandardFonts, rgb} = PDFLib;
+  const out = await PDFDocument.create();
+  const font = await out.embedFont(StandardFonts.Helvetica);
+  const bold = await out.embedFont(StandardFonts.HelveticaBold);
+  const ink = rgb(0.11,0.14,0.19), mute = rgb(0.38,0.42,0.48), line = rgb(0.8,0.83,0.87), band = rgb(0.93,0.95,0.98);
+  const info = Object.fromEntries(Object.entries(state.info).map(([k,v])=>[k,safe(v)]));
+
+  // ordered list of invoices
+  const list = [];
+  CATS.forEach(c=>state.items.filter(i=>i.cat===c.key && used().includes(i)).forEach((it,idx)=>list.push({it, cat:c, n:idx+1, rec:files[it.id]})));
+
+  // cover page count: first page holds ~12 rows below the summary, later pages ~34
+  const FIRST_ROWS = 12, MORE_ROWS = 34;
+  const coverPages = list.length<=FIRST_ROWS ? 1 : 1 + Math.ceil((list.length-FIRST_ROWS)/MORE_ROWS);
+  let next = coverPages + 1;
+  list.forEach(x=>{ x.start=next; x.end=next+x.rec.pages-1; next=x.end+1; });
+  const totalPages = next-1;
+  const t = totals();
+  const today = new Date().toLocaleDateString("en-US");
+
+  // ---- cover ----
+  let page = out.addPage(LETTER); let pageNo = 1;
+  const L = 50, R = 562; let y = 742;
+  const text = (s,x,yy,o={}) => page.drawText(safe(s),{x,y:yy,size:o.size||10,font:o.bold?bold:font,color:o.color||ink});
+  const right = (s,xr,yy,o={}) => { const f=o.bold?bold:font, sz=o.size||10; text(s, xr-f.widthOfTextAtSize(safe(s),sz), yy, o); };
+  const footer = () => { text("Invoice packet - "+info.address+"   |   Page "+pageNo+" of "+totalPages, L, 28, {size:8,color:mute}); };
+
+  text("INVOICE PACKET - FINAL COST REPORT", L, y, {size:16,bold:true}); y-=18;
+  text("Prepared for City of Milwaukee Health Department, Home Environmental Health", L, y, {size:10,color:mute}); y-=26;
+
+  const pairs = [["Property address",info.address],["EH referral (QuickBase) #",info.eh],["ARPA #",info.arpa],["Date compiled",today],["Invoices / pages",list.length+" invoices, "+totalPages+" pages incl. cover"]];
+  for(let i=0;i<pairs.length;i+=2){
+    [pairs[i],pairs[i+1]].forEach((p,j)=>{ if(!p) return; const x=L+j*262; text(p[0],x,y,{size:8,color:mute}); text(clip(safe(p[1])||"-",font,10,250),x,y-12,{size:10}); });
+    y-=30;
+  }
+  y-=4;
+
+  // summary box
+  text("COST SUMMARY", L, y, {size:9,bold:true,color:mute}); y-=8;
+  const boxTop=y; const rowH=18;
+  page.drawRectangle({x:L,y:boxTop-rowH*5-6,width:R-L,height:rowH*5+6,borderColor:line,borderWidth:1});
+  y-=14;
+  CATS.forEach(c=>{ const cnt=list.filter(x=>x.cat.key===c.key).length; text(c.field,L+10,y); text(cnt+" invoice"+(cnt===1?"":"s"),L+260,y,{color:mute}); right(money(t[c.key]),R-10,y); y-=rowH; });
+  page.drawLine({start:{x:L+6,y:y+rowH-5},end:{x:R-6,y:y+rowH-5},thickness:1,color:ink});
+  text("Total Project Amount",L+10,y,{bold:true,size:11}); right(money(t.all),R-10,y,{bold:true,size:11});
+  y = boxTop-rowH*5-6-24;
+
+  // detail table
+  const cols = [{h:"#",x:L,w:18},{h:"Category",x:L+20,w:96},{h:"Vendor / payee",x:L+118,w:120},{h:"Invoice #",x:L+240,w:72},{h:"Inv. date",x:L+314,w:56},{h:"Packet pages",x:L+372,w:62},{h:"Amount",x:R,w:70,r:true}];
+  const head = () => { page.drawRectangle({x:L-4,y:y-5,width:R-L+8,height:17,color:band}); cols.forEach(c=> c.r?right(c.h,c.x-4,y,{size:8,bold:true}):text(c.h,c.x,y,{size:8,bold:true})); y-=18; };
+  text("INVOICE DETAIL (in packet order)", L, y, {size:9,bold:true,color:mute}); y-=16; head();
+  const shortCat = {sow:"SoW / Estimate",co:"Change Order",reloc:"Relocation",insp:"Inspection"};
+  list.forEach((x,i)=>{
+    if(y<70){ footer(); page=out.addPage(LETTER); pageNo++; y=742; text("INVOICE DETAIL (continued)",L,y,{size:9,bold:true,color:mute}); y-=16; head(); }
+    const vals=[String(i+1), shortCat[x.cat.key], safe(x.it.vendor)||"-", safe(x.it.inv)||"-", fmtDate(x.it.date)||"-", x.start===x.end?String(x.start):x.start+"-"+x.end];
+    vals.forEach((v,k)=>text(clip(v,font,9,cols[k].w),cols[k].x,y,{size:9}));
+    right(money(toCents(x.it.amount)),R-4,y,{size:9});
+    page.drawLine({start:{x:L-4,y:y-5},end:{x:R+4,y:y-5},thickness:.5,color:line});
+    y-=17;
+  });
+
+  footer();
+
+  // ---- invoices ----
+  for(let i=0;i<list.length;i++){
+    const x = list[i];
+    const bytes = await x.rec.file.arrayBuffer();
+    let added = [];
+    if(x.rec.kind==="pdf"){
+      const src = await PDFDocument.load(bytes,{ignoreEncryption:true});
+      const copied = await out.copyPages(src, src.getPageIndices());
+      copied.forEach(p=>{ out.addPage(p); added.push(p); });
+    } else {
+      const img = x.rec.kind==="png" ? await out.embedPng(bytes) : await out.embedJpg(bytes);
+      const p = out.addPage(LETTER); const m=36, maxW=612-2*m, maxH=792-2*m-20;
+      const s = Math.min(maxW/img.width, maxH/img.height, 1);
+      const w=img.width*s, h=img.height*s;
+      p.drawImage(img,{x:(612-w)/2,y:m+20+(maxH-h)/2,width:w,height:h}); added.push(p);
+    }
+    added.forEach((p,k)=>{
+      const {width} = p.getSize();
+      const label = safe("Invoice "+(i+1)+" of "+list.length+"  |  "+shortCat[x.cat.key]+"  |  "+(x.it.vendor||"")+(x.it.inv?"  #"+x.it.inv:"")+"  |  "+money(toCents(x.it.amount))+"  |  Packet page "+(x.start+k)+" of "+totalPages);
+      const sz=7.5, tw=font.widthOfTextAtSize(label,sz);
+      p.drawRectangle({x:(width-tw)/2-6,y:4,width:tw+12,height:13,color:rgb(1,1,1),opacity:.9});
+      p.drawText(label,{x:(width-tw)/2,y:8,size:sz,font,color:ink});
+    });
+  }
+  out.setTitle("Invoice packet - "+info.address); out.setSubject("Final cost report invoices");
+  return out.save();
+}
+
+function baseName(){
+  const parts=[state.info.address, state.info.arpa, "Invoice Packet"].map(s=>String(s||"").replace(/[^A-Za-z0-9 .\-_]/g,"").trim()).filter(Boolean);
+  return parts.join(" ");
+}
+
+async function offer(filename, data, mime){
+  let dl = null;
+  try{ if(window.claude && window.claude.use) dl = await window.claude.use("downloads"); }catch(e){}
+  if(dl){
+    try{ await dl.save({filename, data}); return "Saved "+filename; }
+    catch(e){ if(e && e.code==="declined") return "Save cancelled."; if(e && e.code==="host_unavailable") return "This app can't save files. Open the page in a browser on a computer."; return "Couldn't save the file ("+(e&&e.code||"error")+")."; }
+  }
+  // fallback when opened outside Claude
+  const url = URL.createObjectURL(new Blob([data],{type:mime})); const a=el("a",{href:url,download:filename}); document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),5000);
+  return "Downloaded "+filename;
+}
+
+$("#build").addEventListener("click", async ()=>{
+  const st=$("#status"); const b=$("#build"); b.disabled=true; st.textContent="Building packet…"; st.style.color="";
+  try{
+    const bytes = await buildPdf();
+    st.textContent = await offer(baseName()+".pdf", new Blob([bytes],{type:"application/pdf"}), "application/pdf");
+  }catch(e){ console.error(e); st.style.color="var(--bad)"; st.textContent="Something went wrong building the PDF. One of the files may be damaged; try re-saving it as a PDF."; }
+  refresh();
+});
+
+$("#csv").addEventListener("click", async ()=>{
+  const q = v => '"'+String(v??"").replace(/"/g,'""')+'"';
+  const rows=[["Property address","EH referral #","ARPA #","Category","Vendor / payee","Invoice #","Invoice date","Amount","File name","Pages"]];
+  CATS.forEach(c=>state.items.filter(i=>i.cat===c.key && used().includes(i)).forEach(it=>{
+    const r=files[it.id]; rows.push([state.info.address,state.info.eh,state.info.arpa,c.field,it.vendor,it.inv,fmtDate(it.date),(toCents(it.amount)/100).toFixed(2),r?r.file.name:"",r?r.pages:""]);
+  }));
+  rows.push(["","","","Total Project Amount","","","",(totals().all/100).toFixed(2),"",""]);
+  $("#status").textContent = await offer(baseName()+" Summary.csv", rows.map(r=>r.map(q).join(",")).join("\r\n"), "text/csv");
+});
+
+$("#clear").addEventListener("click",()=>{ $("#modal-msg").textContent="Clear all typed values and attached files and start a new packet?"; $("#modal").classList.add("show"); });
+$("#modal-no").addEventListener("click",()=>$("#modal").classList.remove("show"));
+$("#modal-yes").addEventListener("click",()=>{
+  $("#modal").classList.remove("show"); state.info={}; state.items=[]; Object.keys(files).forEach(k=>delete files[k]);
+  try{ localStorage.removeItem(STORE); }catch(e){}
+  load(); document.querySelectorAll("[data-info]").forEach(i=>i.value=""); $("#status").textContent=""; render();
+});
+
+document.querySelectorAll("[data-info]").forEach(inp=>{
+  inp.addEventListener("input",()=>{ state.info[inp.dataset.info]=inp.value; save(); refresh(); });
+});
+
+load();
+document.querySelectorAll("[data-info]").forEach(inp=>inp.value=state.info[inp.dataset.info]||"");
+render();
+</script>
+</body>
+</html>
